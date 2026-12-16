@@ -601,7 +601,7 @@ def get_live_engine():
             bq.task_done()
 
     threading.Thread(target=ai_worker, daemon=True).start()
-    write_console("System initialized — Ready for live RTSP stream, CCTV video, or browser camera.")
+    write_console("System initialized — Ready for live CCTV video, RTSP stream, or browser camera.")
     return state
 
 
@@ -877,6 +877,8 @@ def to_excel_bytes(df: pd.DataFrame) -> bytes:
 # =========================================================
 if "ack_snaps" not in st.session_state:
     st.session_state["ack_snaps"] = set()
+if "last_cam_hash" not in st.session_state:
+    st.session_state["last_cam_hash"] = None
 
 st.title("🚆 Indian Railways TXR & Track Live Defect Monitor")
 st.caption("45° Oblique Underframe/Bogie AI Safety Inspector • Live Video Feed, Snapshots, Excel Export & Gmail Alerts")
@@ -892,46 +894,82 @@ with st.sidebar:
         ["Live CCTV Video File", "Live RTSP / HTTP Camera URL", "Live Browser / Phone Camera"],
     )
 
+    vid_file = None
+    rtsp_input = ""
+    cam_photo = None
+    realtime_sim = True
+
     if source_mode == "Live CCTV Video File":
         vid_file = st.file_uploader("Upload CCTV Recording (.mp4, .avi, .mkv)", type=["mp4", "avi", "mkv"])
         realtime_sim = st.checkbox("Real-time CCTV playback speed", value=True)
-        if vid_file and st.button("▶ Start Live Monitoring", disabled=ENGINE["is_running"], width="stretch"):
-            tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".mp4")
-            tmp.write(vid_file.read())
-            tmp.close()
-            threading.Thread(
-                target=run_live_stream_monitor,
-                args=(tmp.name, vid_file.name, True, realtime_sim),
-                daemon=True,
-            ).start()
-            st.rerun()
 
     elif source_mode == "Live RTSP / HTTP Camera URL":
         rtsp_input = st.text_input("Camera Stream URL", placeholder="rtsp://user:pass@ip:554/stream")
-        if rtsp_input and st.button("▶ Connect & Monitor Live", disabled=ENGINE["is_running"], width="stretch"):
-            threading.Thread(
-                target=run_live_stream_monitor,
-                args=(rtsp_input.strip(), rtsp_input.strip(), False, False),
-                daemon=True,
-            ).start()
-            st.rerun()
 
     else:
-        cam_photo = st.camera_input("Capture Live Frame from Camera")
-        if cam_photo is not None:
-            file_bytes = np.asarray(bytearray(cam_photo.read()), dtype=np.uint8)
-            cam_frame = cv2.imdecode(file_bytes, cv2.IMREAD_COLOR)
-            if cam_frame is not None and st.button("🔍 Inspect Captured Frame Now", width="stretch"):
+        cam_photo = st.camera_input("Capture Frame from Camera")
+
+    # ALWAYS-VISIBLE START / STOP BUTTONS
+    if not ENGINE["is_running"]:
+        if st.button("▶ Start Live Monitoring", type="primary", width="stretch"):
+            if source_mode == "Live CCTV Video File":
+                if vid_file is None:
+                    st.error("Please upload a CCTV video file above first.")
+                else:
+                    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".mp4")
+                    tmp.write(vid_file.read())
+                    tmp.close()
+                    threading.Thread(
+                        target=run_live_stream_monitor,
+                        args=(tmp.name, vid_file.name, True, realtime_sim),
+                        daemon=True,
+                    ).start()
+                    st.rerun()
+
+            elif source_mode == "Live RTSP / HTTP Camera URL":
+                if not rtsp_input.strip():
+                    st.error("Please paste your RTSP / HTTP camera URL above first.")
+                else:
+                    threading.Thread(
+                        target=run_live_stream_monitor,
+                        args=(rtsp_input.strip(), rtsp_input.strip(), False, False),
+                        daemon=True,
+                    ).start()
+                    st.rerun()
+
+            else:
+                if cam_photo is None:
+                    st.error("Click 'Take Photo' on the camera widget above first.")
+                else:
+                    raw_bytes = cam_photo.getvalue()
+                    cam_frame = cv2.imdecode(np.asarray(bytearray(raw_bytes), dtype=np.uint8), cv2.IMREAD_COLOR)
+                    if cam_frame is not None:
+                        with ENGINE["frame_lock"]:
+                            ENGINE["latest_full_jpg"] = encode_jpg(cam_frame, max_width=960, quality=80)
+                            ENGINE["latest_zoom_jpg"] = encode_jpg(enhance_underframe_zoom(cam_frame), max_width=960, quality=80)
+                        if not ENGINE["batch_queue"].full():
+                            ENGINE["batch_queue"].put([(datetime.now().strftime("%H%M%S_%f")[:-3], cam_frame)])
+                            ENGINE["write_console"]("[Camera] Sent live camera frame to AI Worker.")
+                            st.success("Camera frame sent for inspection!")
+    else:
+        if st.button("⏹ Stop Live Monitoring", type="primary", width="stretch"):
+            ENGINE["stop_event"].set()
+            st.rerun()
+
+    # Automatically inspect whenever a new photo is snapped in Browser Camera mode
+    if source_mode == "Live Browser / Phone Camera" and cam_photo is not None:
+        raw_bytes = cam_photo.getvalue()
+        img_hash = hash(raw_bytes)
+        if img_hash != st.session_state["last_cam_hash"]:
+            st.session_state["last_cam_hash"] = img_hash
+            cam_frame = cv2.imdecode(np.asarray(bytearray(raw_bytes), dtype=np.uint8), cv2.IMREAD_COLOR)
+            if cam_frame is not None:
                 with ENGINE["frame_lock"]:
                     ENGINE["latest_full_jpg"] = encode_jpg(cam_frame, max_width=960, quality=80)
                     ENGINE["latest_zoom_jpg"] = encode_jpg(enhance_underframe_zoom(cam_frame), max_width=960, quality=80)
                 if not ENGINE["batch_queue"].full():
                     ENGINE["batch_queue"].put([(datetime.now().strftime("%H%M%S_%f")[:-3], cam_frame)])
-                    ENGINE["write_console"]("[Camera] Sent live camera frame to AI Worker.")
-
-    if ENGINE["is_running"]:
-        if st.button("⏹ Stop Live Monitoring", type="primary", width="stretch"):
-            ENGINE["stop_event"].set()
+                    ENGINE["write_console"]("[Camera] Auto-inspected captured frame.")
 
     st.divider()
     st.header("🎛️ Dashboard Filters")
@@ -952,7 +990,7 @@ def render_live_dashboard():
     if ENGINE["is_running"]:
         st.success(f"🟢 **LIVE MONITORING ACTIVE:** `{ENGINE['active_source']}`")
     else:
-        st.info("⚪ **STANDBY:** Select a CCTV video, RTSP stream, or camera in the sidebar and click **Start Live Monitoring**.")
+        st.info("⚪ **STANDBY:** Upload a CCTV video or enter an RTSP URL in the left sidebar, then click **▶ Start Live Monitoring**.")
 
     # --- Immediate Action Banner for Latest Unacknowledged CRITICAL / HIGH Defect ---
     if not df.empty:
