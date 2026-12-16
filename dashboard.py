@@ -795,7 +795,6 @@ def run_live_stream_monitor(source: str, label: str, is_temp_file: bool = False,
                 write_console(f"Stream/video ended: {label}")
                 break
 
-            # Update live monitor preview frames (~3 FPS for smooth UI without heavy bandwidth)
             if (loop_start - last_preview_t) >= 0.33:
                 last_preview_t = loop_start
                 full_prev = encode_jpg(frame, max_width=960, quality=75)
@@ -896,7 +895,7 @@ with st.sidebar:
     if source_mode == "Live CCTV Video File":
         vid_file = st.file_uploader("Upload CCTV Recording (.mp4, .avi, .mkv)", type=["mp4", "avi", "mkv"])
         realtime_sim = st.checkbox("Real-time CCTV playback speed", value=True)
-        if vid_file and st.button("▶ Start Live Monitoring", disabled=ENGINE["is_running"], use_container_width=True):
+        if vid_file and st.button("▶ Start Live Monitoring", disabled=ENGINE["is_running"], width="stretch"):
             tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".mp4")
             tmp.write(vid_file.read())
             tmp.close()
@@ -909,7 +908,7 @@ with st.sidebar:
 
     elif source_mode == "Live RTSP / HTTP Camera URL":
         rtsp_input = st.text_input("Camera Stream URL", placeholder="rtsp://user:pass@ip:554/stream")
-        if rtsp_input and st.button("▶ Connect & Monitor Live", disabled=ENGINE["is_running"], use_container_width=True):
+        if rtsp_input and st.button("▶ Connect & Monitor Live", disabled=ENGINE["is_running"], width="stretch"):
             threading.Thread(
                 target=run_live_stream_monitor,
                 args=(rtsp_input.strip(), rtsp_input.strip(), False, False),
@@ -922,7 +921,7 @@ with st.sidebar:
         if cam_photo is not None:
             file_bytes = np.asarray(bytearray(cam_photo.read()), dtype=np.uint8)
             cam_frame = cv2.imdecode(file_bytes, cv2.IMREAD_COLOR)
-            if cam_frame is not None and st.button("🔍 Inspect Captured Frame Now", use_container_width=True):
+            if cam_frame is not None and st.button("🔍 Inspect Captured Frame Now", width="stretch"):
                 with ENGINE["frame_lock"]:
                     ENGINE["latest_full_jpg"] = encode_jpg(cam_frame, max_width=960, quality=80)
                     ENGINE["latest_zoom_jpg"] = encode_jpg(enhance_underframe_zoom(cam_frame), max_width=960, quality=80)
@@ -931,7 +930,7 @@ with st.sidebar:
                     ENGINE["write_console"]("[Camera] Sent live camera frame to AI Worker.")
 
     if ENGINE["is_running"]:
-        if st.button("⏹ Stop Live Monitoring", type="primary", use_container_width=True):
+        if st.button("⏹ Stop Live Monitoring", type="primary", width="stretch"):
             ENGINE["stop_event"].set()
 
     st.divider()
@@ -974,8 +973,8 @@ def render_live_dashboard():
                 with c2:
                     snap_path = os.path.join(ALERTS_DIR, str(top["Snapshot_File"]))
                     if os.path.exists(snap_path):
-                        st.image(snap_path, use_container_width=True)
-                    if st.button("✅ Acknowledge Action", key=f"ack_{top['Snapshot_File']}", use_container_width=True):
+                        st.image(snap_path, width="stretch")
+                    if st.button("✅ Acknowledge Action", key=f"ack_{top['Snapshot_File']}", width="stretch"):
                         st.session_state["ack_snaps"].add(top["Snapshot_File"])
                         st.rerun()
 
@@ -1027,11 +1026,11 @@ def render_live_dashboard():
             v1, v2 = st.columns(2)
             with v1:
                 st.subheader("Full Trackside CCTV View")
-                st.image(full_jpg, use_container_width=True)
+                st.image(full_jpg, width="stretch")
             with v2:
                 st.subheader("45° Brightened Wheel / Underframe Zoom")
                 if zoom_jpg is not None:
-                    st.image(zoom_jpg, use_container_width=True)
+                    st.image(zoom_jpg, width="stretch")
 
     with t_snaps:
         if view_df.empty:
@@ -1047,7 +1046,7 @@ def render_live_dashboard():
                         st.caption(f"🕒 {row['Timestamp']} • 🚃 `{row['Wagon_ID']}`")
                         snap_path = os.path.join(ALERTS_DIR, str(row["Snapshot_File"]))
                         if os.path.exists(snap_path):
-                            st.image(snap_path, use_container_width=True)
+                            st.image(snap_path, width="stretch")
                         st.write(row["Details"])
                         st.caption(f"📧 `{row['Email_Status']}` | 🤖 `{row['Source']}`")
 
@@ -1061,9 +1060,9 @@ def render_live_dashboard():
                 data=to_excel_bytes(view_df if not view_df.empty else df),
                 file_name=f"railway_defects_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                use_container_width=True,
+                width="stretch",
             )
-        st.dataframe(view_df, use_container_width=True, hide_index=True)
+        st.dataframe(view_df, width="stretch", hide_index=True)
 
     with t_email:
         st.subheader("Automated Email Dispatch Log")
@@ -1072,7 +1071,7 @@ def render_live_dashboard():
         else:
             st.dataframe(
                 view_df[["Timestamp", "Severity", "Category", "Wagon_ID", "Email_Status", "Snapshot_File"]],
-                use_container_width=True,
+                width="stretch",
                 hide_index=True,
             )
 
